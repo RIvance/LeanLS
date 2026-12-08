@@ -4,6 +4,11 @@
 In a Git worktree, the grid puts changes beside filenames, dims ignored entries, and marks directories with the number
 of changed paths below them. Both `lls` and `leanls` run the same command.
 
+![The same lls -l listing on navy and cream backgrounds. Directories shift from sky blue to deep blue, staged and unstaged edits stay distinct, and ignored names appear in gray.](docs/terminal-themes.png)
+
+<details>
+<summary>Long listing as text</summary>
+
 ```console
 $ lls -l
 MODE        OWNER      SIZE / ITEMS  MODIFIED          GIT  NAME
@@ -18,6 +23,8 @@ drwxr-xr-x  dev:staff        1 item  2h ago            ~1   📁 src
 4 files · 2 directories · 1 link · 5 KiB in files
 1 staged · 1 unstaged · 1 untracked · 1 ignored
 ```
+
+</details>
 
 ## Install
 
@@ -46,6 +53,28 @@ With `~/.local/bin` on your `PATH`, try `lls` and `lls -l`. To run directly from
 - **Narrow terminals** keep filenames intact and drop lower-priority columns as space gets tight.
   Use `--columns=mode,owner,modified,name` to keep a specific set at any width. `--no-header` hides column labels
   and `--no-summary` hides the footer.
+
+## Terminal colors
+
+On a 256-color terminal, `lls` and `lls -l` automatically choose shades for the background. Directory names,
+permissions, Git marks, dates and sizes all use the same palette. Built-in accents aim for at least 4.5:1 contrast
+against the detected background. Git-ignored names get a quieter gray that also meets that target.
+
+| Theme | When to use it |
+| --- | --- |
+| `--theme=auto` | Follow the terminal background. This is the default. |
+| `--theme=high-contrast` | Aim for 7:1 contrast. On midtone backgrounds where that is impossible, use the strongest available contrast. |
+| `--theme=dark` or `--theme=light` | Pin a palette when your terminal gives an inaccurate background hint. |
+| `--theme=terminal` | Use the basic ANSI colors from your terminal profile. |
+
+Automatic selection uses the last color index in `COLORFGBG` when available. Otherwise, `lls` asks the foreground
+terminal for its background RGB using OSC 11. It waits up to 75 ms for a reply and defaults to the dark palette
+if none is available. The reply shares the keyboard input stream. Pinning a theme avoids a race with pasted commands
+or late replies on a slow connection. Basic-color terminals use their own ANSI palette. Piped output, JSON and NUL
+listings skip the query. [Terminal color query reference](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Operating-System-Commands)
+
+Numeric styles in `LS_COLORS` override the theme for matching file types and suffixes. Git ignore shading takes
+priority. Set `NO_COLOR=1` to turn off ANSI styling while keeping icons and Git marks.
 
 ## Browse a worktree
 
@@ -108,10 +137,14 @@ Put one option argument per line in `~/.config/leanls/options`, or under `$XDG_C
 
 ```text
 --group-dirs
+--theme=high-contrast
 --icon-theme=nerd
 --date=iso
 ```
 
-The default icons use standard Unicode. Choose `--icon-theme=nerd` if your terminal uses a Nerd Font, or `--icons=never` to hide the icons. `--hyperlink` makes names clickable in terminals that support file links. Icons, color and hyperlinks accept `always`, `auto` and `never`. Set `NO_COLOR=1` to turn off ANSI colors while keeping icons and Git marks. `TERM=dumb` selects plain output automatically. The palette respects numeric SGR styles for file types and suffix patterns in `LS_COLORS`. Set `COLUMNS` or pass `--width` to override the detected terminal width.
+The default icons use standard Unicode. Choose `--icon-theme=nerd` if your terminal uses a Nerd Font, or
+`--icons=never` to hide the icons. `--hyperlink` makes names clickable in terminals that support file links.
+Icons, color and hyperlinks accept `always`, `auto` and `never`. `TERM=dumb` selects plain output automatically.
+Set `COLUMNS` or pass `--width` to override the detected terminal width.
 
 Run `lls --help` for all flags, sort keys and column names.

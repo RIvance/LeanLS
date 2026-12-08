@@ -14,6 +14,7 @@ structure Options where
   icons : When := .auto
   iconTheme : IconTheme := .unicode
   color : When := .auto
+  theme : ThemeChoice := .auto
   hyperlink : When := .never
   width : Option Nat := none
   fullPaths : Bool := false
@@ -48,12 +49,17 @@ def UsageError.message : UsageError → String
   | .invalid value expected => s!"invalid value '{value.display}' (expected {expected})"
   | .conflict msg => msg
 
+inductive ColorDepth where
+  | mono | basic | indexed
+  deriving BEq, Inhabited
+
 structure Environment where
   tty : Bool
   style : Bool
   autoColor : Bool
   width : Nat
   now : Int
+  colorDepth : ColorDepth
 
 def Options.resolve (o : Options) (env : Environment) : Except UsageError (Scan × View) := do
   let layout := o.layout.getD (if env.tty then .grid else .lines)
@@ -199,6 +205,10 @@ private def display : List Flag := [
     let d ← choice [("smart", DateStyle.smart), ("iso", .iso), ("relative", .relative), ("unix", .unix)] s
     return fun o => { o with date := some d },
   ⟨["--color"], .whenMode (fun v o => { o with color := v }), "Color names, sizes, dates and Git status"⟩,
+  arg ["--theme"] "auto|dark|light|high-contrast|terminal" "Choose a background-aware color palette" fun s => do
+    let theme ← choice [("auto", ThemeChoice.auto), ("dark", .dark), ("light", .light),
+      ("high-contrast", .highContrast), ("terminal", .terminal)] s
+    return fun o => { o with theme },
   ⟨["--icons"], .whenMode (fun v o => { o with icons := v }), "Show file icons (automatic in terminals)"⟩,
   arg ["--icon-theme"] "unicode|nerd" "Choose standard Unicode or Nerd Font icons" fun s => do
     let theme ← choice [("unicode", IconTheme.unicode), ("nerd", .nerd)] s

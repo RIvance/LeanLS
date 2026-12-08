@@ -96,8 +96,9 @@ def plain (text : String) : Cell := ⟨text, Platform.cellWidth text⟩
 
 instance : Append Cell := ⟨fun a b => ⟨a.text ++ b.text, a.width + b.width⟩⟩
 
-def paint (cell : Cell) (enabled : Bool) (sgr : String) : Cell :=
-  if enabled && !sgr.isEmpty && !cell.text.isEmpty then
+def paint (cell : Cell) (colors : ColorScheme) (face : Face) : Cell :=
+  let sgr := colors.sgr face
+  if !sgr.isEmpty && !cell.text.isEmpty then
     { cell with text := "\x1b[" ++ sgr ++ "m" ++ cell.text ++ "\x1b[0m" }
   else cell
 
@@ -135,18 +136,18 @@ def permissions (info : FileInfo) : String := Id.run do
     String.ofList [if bit 4 then 'r' else '-', if bit 2 then 'w' else '-', execute]
   return String.singleton kind ++ triplet 6 0o4000 's' 'S' ++ triplet 3 0o2000 's' 'S' ++ triplet 0 0o1000 't' 'T'
 
-def permissionCell (info : FileInfo) (color : Bool) : Cell :=
+def permissionCell (info : FileInfo) (colors : ColorScheme) : Cell :=
   let mode := permissions info
-  if !color then .plain mode else
+  if !colors.enabled then .plain mode else
     mode.foldl (fun cell c =>
-      let sgr := match c with
-        | 'r' => "32"
-        | 'w' => "33"
-        | 'x' => "31"
-        | 's' | 'S' | 't' | 'T' => "1;35"
-        | '-' => "2"
-        | _ => "1"
-      cell ++ (Cell.plain (String.singleton c)).paint true sgr
+      let face : Face := match c with
+        | 'r' => .ink .green
+        | 'w' => .ink .amber
+        | 'x' => .ink .red
+        | 's' | 'S' | 't' | 'T' => .bold .violet
+        | '-' => .muted
+        | _ => .strong
+      cell ++ (Cell.plain (String.singleton c)).paint colors face
     ) (Cell.plain "")
 
 def octalMode (mode : Nat) : String :=
@@ -160,10 +161,10 @@ def humanSize (n : Nat) : String := Id.run do
   let tenths := (n * 10 + scale / 2) / scale
   return if tenths % 10 == 0 then s!"{tenths / 10} {unit}" else s!"{tenths / 10}.{tenths % 10} {unit}"
 
-def sizeCell (bytes : Nat) (exact color : Bool) : Cell :=
-  let style := if bytes == 0 then "2" else if bytes < 1024 then "" else if bytes < 1024 ^ 2 then "36"
-    else if bytes < 1024 ^ 3 then "1;33" else "1;31"
-  (Cell.plain (if exact then toString bytes else humanSize bytes)).paint color style
+def sizeCell (bytes : Nat) (exact : Bool) (colors : ColorScheme) : Cell :=
+  let style : Face := if bytes == 0 then .muted else if bytes < 1024 then .plain
+    else if bytes < 1024 ^ 2 then .ink .teal else if bytes < 1024 ^ 3 then .bold .amber else .bold .red
+  (Cell.plain (if exact then toString bytes else humanSize bytes)).paint colors style
 
 private def relativeTime (seconds : Int) : String := Id.run do
   let age := seconds.natAbs
@@ -172,7 +173,7 @@ private def relativeTime (seconds : Int) : String := Id.run do
   let (scale, unit) := (units.find? (fun (k, _) => k ≤ age)).get!
   return if seconds < 0 then s!"in {age / scale}{unit}" else s!"{age / scale}{unit} ago"
 
-def dateCell (format : DateStyle) (now time : Int) (color : Bool) : IO Cell := do
+def dateCell (format : DateStyle) (now time : Int) (colors : ColorScheme) : IO Cell := do
   let age := (now - time).tdiv 1000000000
   let seconds := time / 1000000000
   let label ← match format with
@@ -181,8 +182,8 @@ def dateCell (format : DateStyle) (now time : Int) (color : Bool) : IO Cell := d
     | .smart | .iso =>
       if format == .smart && age < 604800 then pure (relativeTime age)
       else try Platform.localTime seconds.toInt64 catch _ => pure s!"@{seconds}"
-  let style := if age < 0 then "1;35" else if age < 3600 then "1;32" else if age < 86400 then "32"
-    else if age < 604800 then "36" else "2"
-  return (Cell.plain label).paint color style
+  let style : Face := if age < 0 then .bold .violet else if age < 3600 then .bold .mint
+    else if age < 86400 then .ink .green else if age < 604800 then .ink .sky else .muted
+  return (Cell.plain label).paint colors style
 
 end LeanLS

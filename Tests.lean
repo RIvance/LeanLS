@@ -1,5 +1,6 @@
 import Lean.Data.Json.FromToJson.Basic
 import Lean.Data.Json.Parser
+import LeanLS.Display.Theme
 
 open System
 open Lean (Json)
@@ -41,18 +42,54 @@ private def Fixture.ok (f : Fixture) (args : Array String) : IO String := do
 private def Fixture.shell (f : Fixture) (cmd : String) : IO Unit := do
   let _ ← IO.Process.run { cmd := "sh", args := #["-ec", cmd], cwd := f.dir, env := f.env }
 
-private def Fixture.tty
-  (f : Fixture) (args : Array String := #[]) (width : Nat := 96) (settings : Array (String × Option String) := #[])
-: IO String := do
+private def Fixture.terminalProcess
+  (f : Fixture) (args : Array String) (width : Nat) (settings : Array (String × Option String))
+  (verifyMode : Bool := false)
+: IO.Process.SpawnArgs := Id.run do
   let quoted := args.toList.map fun s => "'" ++ s.replace "'" "'\\''" ++ "'"
-  let cmd := s!"stty cols {width} rows 24; exec \"$LLS_TEST_BIN\" " ++ String.intercalate " " quoted
+  let listing := "\"$LLS_TEST_BIN\" " ++ String.intercalate " " quoted
+  let command := if verifyMode then
+      "saved=$(stty -g); " ++ listing ++ " && test \"$saved\" = \"$(stty -g)\" && echo restored; " ++
+        "stty -icanon min 0 time 1; IFS= read -r line && echo \"next=$line\"; stty \"$saved\""
+    else "exec " ++ listing
+  let cmd := s!"stty cols {width} rows 24; " ++ command
   let runner := if System.Platform.isOSX then #["-q", "/dev/null", "sh", "-c", cmd] else #["-qec", cmd, "/dev/null"]
   let locale := if System.Platform.isOSX then "en_US.UTF-8" else "C.UTF-8"
   let env := f.env ++ #[("LLS_TEST_BIN", some f.bin.toString), ("TERM", some "xterm-256color"),
-    ("NO_COLOR", none), ("COLUMNS", none), ("LC_ALL", some locale)] ++ settings
-  let out ← IO.Process.output { cmd := "script", args := runner, cwd := f.dir, env }
+    ("NO_COLOR", none), ("COLUMNS", none), ("LC_ALL", some locale),
+    ("COLORFGBG", some "15;0"), ("COLORTERM", none)] ++ settings
+  return { cmd := "script", args := runner, cwd := f.dir, env }
+
+private def Fixture.tty
+  (f : Fixture) (args : Array String := #[]) (width : Nat := 96) (settings : Array (String × Option String) := #[])
+: IO String := do
+  let out ← IO.Process.output (f.terminalProcess args width settings)
   check (out.exitCode == 0 && out.stderr.isEmpty) s!"terminal {args}: {out.stderr}{out.stdout}"
   return out.stdout.replace "\r" ""
+
+/-- Act as the emulator on the master side of script's PTY. Send a reply only after seeing the actual query. -/
+private def Fixture.backgroundExchange (f : Fixture) (reply : Option String) : IO String := do
+  let process := f.terminalProcess #[] 96 #[("COLORFGBG", none)] true
+  let child ← IO.Process.spawn { process with stdin := .piped, stdout := .piped, stderr := .piped }
+  let query := "\x1b]11;?\x07".toUTF8
+  let mut seen := ByteArray.empty
+  repeat
+    let b ← child.stdout.read 1
+    if b.isEmpty then break
+    seen := seen ++ b
+    if seen.extract (seen.size - query.size) seen.size == query then
+      if let some frame := reply then
+        child.stdin.write (frame ++ "typeahead\n").toUTF8
+        child.stdin.flush
+      break
+    if seen.size > 256 then break
+  let output := String.fromUTF8! (seen ++ (← child.stdout.readBinToEnd))
+  let errors ← child.stderr.readToEnd
+  let code ← child.wait
+  check (code == 0 && errors.isEmpty && output.contains "\x1b]11;?\x07" && output.contains "restored")
+    s!"background query or tty restoration failed: {output}{errors}"
+  if reply.isSome then check (output.contains "next=typeahead") "query consumed input following its reply"
+  return output
 
 private def Fixture.json (f : Fixture) (args : Array String) : IO (Array Json) := do
   let s ← f.ok (args.push "--json")
@@ -111,7 +148,7 @@ private def gitIntegration (f : Fixture) : IO Unit := do
   let grid ← f.tty #["src"] 96 #[("NO_COLOR", some "1")]
   check (grid.contains "both [MM]" && grid.contains "err.log !!") "default grid marks Git changes and ignored names"
   let table ← f.tty #["-l", "src"]
-  check (table.contains "\x1b[32mM\x1b[0m\x1b[33mM\x1b[0m" && table.contains "2 staged" &&
+  check (table.contains "\x1b[38;5;114mM\x1b[0m\x1b[38;5;215mM\x1b[0m" && table.contains "2 staged" &&
     table.contains "1 unstaged" && table.contains "2 ignored") "two Git columns and summary reflect the selected rows"
   let rootTable ← f.tty #["-l"] 96 #[("NO_COLOR", some "1")]
   check (rootTable.contains "~" && !rootTable.contains "staged") "directory rollups do not inflate the summary"
@@ -137,7 +174,7 @@ private def gitIntegration (f : Fixture) : IO Unit := do
   let noGit ← f.ok #["--no-git", "--color=always", "-1"]
   check (!noGit.contains "\x1b[2;90mcache") "Git opt-out"
   let override ← f.tty #["-1", "--icons=never", "src"] 96 #[("LS_COLORS", some "*.log=4;33")]
-  check (override.contains "\x1b[2;90merr.log\x1b[0m" && override.contains "\x1b[4;33mkeep.log\x1b[0m")
+  check (override.contains "\x1b[38;5;244merr.log\x1b[0m" && override.contains "\x1b[4;33mkeep.log\x1b[0m")
     "ignore shading overrides suffix colors only on ignored paths"
   f.shell "git worktree add --quiet -b second ../linked"
   f.shell "printf '*.out\n' > ../linked/.gitignore; touch ../linked/test.out"
@@ -164,7 +201,7 @@ private def gitConflicts (f : Fixture) : IO Unit := do
   f.shell "git checkout -q -; echo local > both; cp both new; git add both new; git commit -qm local"
   f.shell "if git merge --no-edit peer >/dev/null 2>&1; then exit 1; fi"
   let out ← f.tty #["-l"]
-  check (out.contains "\x1b[1;31mAA\x1b[0m" && out.contains "\x1b[1;31mUU\x1b[0m" &&
+  check (out.contains "\x1b[1;38;5;203mAA\x1b[0m" && out.contains "\x1b[1;38;5;203mUU\x1b[0m" &&
     out.contains "2 conflicts" && !out.contains "staged") "conflicts have their own status and summary count"
 
 private def fileQueries (f : Fixture) : IO Unit := do
@@ -248,7 +285,7 @@ private def terminal (f : Fixture) : IO Unit := do
   let cLocale ← f.tty #[] 96 (monochrome.push ("LC_ALL", some "C"))
   check (cLocale == grid) "Unicode icons and names occupy the same terminal cells in the C locale"
   let styled ← f.tty
-  for code in ["1;34", "1;36", "1;33", "1;35", "1;32", "1;31"] do
+  for code in ["1;38;5;75", "1;38;5;80", "1;38;5;222", "1;38;5;141", "1;38;5;114", "1;38;5;203"] do
     check (styled.contains ("\x1b[" ++ code ++ "m")) s!"terminal style {code}"
   let detail ← f.tty #["-l"] 96 monochrome
   for label in ["MODE", "OWNER", "SIZE / ITEMS", "MODIFIED", "NAME", "2 items", "2 MiB", "2000-01-02 03:04",
@@ -258,8 +295,8 @@ private def terminal (f : Fixture) : IO Unit := do
   let recent := (detail.splitOn "\n").find? (·.contains "Main.lean")
   check (recent.any fun line => line.contains "now" || line.contains "s ago") "recent files show their age"
   let bright ← f.tty #["-l"]
-  check (bright.contains "\x1b[1;33m2 MiB\x1b[0m" && bright.contains "\x1b[2m2000-01-02 03:04" &&
-    bright.contains "\x1b[1;32m") "size and timestamp colors"
+  check (bright.contains "\x1b[1;38;5;215m2 MiB\x1b[0m" && bright.contains "\x1b[38;5;246m2000-01-02 03:04" &&
+    bright.contains "\x1b[1;38;5;121m") "size and timestamp colors"
   let narrow ← f.tty #["-l"] 38 monochrome
   check (!narrow.contains "OWNER" && narrow.contains "SIZE / ITEMS" && narrow.contains "archive.tar.gz")
     "narrow long view"
@@ -285,6 +322,67 @@ private def terminal (f : Fixture) : IO Unit := do
     "piped long listing keeps fixed metadata and one row per entry"
   f.shell "ln Main.lean other.lean"
   check ((← f.tty #["-l"] 96 monochrome).contains "LINKS") "multiple links reveal the count column"
+
+private def themeContrast : IO Unit := do
+  let cases : List (String × LeanLS.RGB) := [
+    ("rgb:f/00/800", ⟨255, 0, 128⟩), ("rgb:ABC/1234/9", ⟨171, 18, 153⟩),
+    ("#fff", ⟨255, 255, 255⟩), ("#000080", ⟨0, 0, 128⟩)
+  ]
+  for (value, expected) in cases do check (LeanLS.RGB.ofReport value == some expected) s!"RGB report {value}"
+  for bad in ["", "rgb:/0/0", "rgb:12345/0/f", "rgb:x/0/0", "#12345", "rgb:f/f/f/foo"] do
+    check (LeanLS.RGB.ofReport bad == none) s!"invalid RGB report {bad}"
+  for (hint, n) in [("15;232", 232), ("0;default;255", 255), ("7; 60 ", 60)] do
+    check (LeanLS.RGB.ofColorFGBG hint == some (LeanLS.RGB.ofIndex n)) s!"indexed background hint {hint}"
+  for hint in ["", "15", "0;default", "0;256", "0;-1"] do
+    check (LeanLS.RGB.ofColorFGBG hint == none) s!"invalid color index {hint}"
+  for bg in ["#14151d", "#fff8ed", "#006d80", "#888", "#af5f87"] do
+    let surface := (LeanLS.RGB.ofReport bg).get!
+    let background := surface.luminance
+    let ratio := fun (fg : Float) => (max fg background + 0.05) / (min fg background + 0.05)
+    for (theme, goal) in [(LeanLS.ThemeChoice.auto, (4.5 : Float)), (.highContrast, 7)] do
+      let colors := LeanLS.ColorScheme.forBackground theme (some surface)
+      for ink in [LeanLS.Swatch.blue, .teal, .amber, .green, .violet, .red, .muted, .ignored] do
+        let sgr := colors.sgr (.ink ink)
+        let some n := (sgr.dropPrefix? "38;5;").bind (·.toString.toNat?) | throw (IO.userError s!"invalid SGR {sgr}")
+        let actual := ratio (LeanLS.RGB.ofIndex n.toUInt8).luminance
+        check (16 ≤ n && n ≤ 255 && actual ≥ min goal (max (ratio 0) (ratio 1))) s!"contrast for {sgr} on {bg}"
+
+private def themes (f : Fixture) : IO Unit := do
+  themeContrast
+  f.shell "mkdir src; touch App.lean README.md"
+  let light ← f.tty #[] 96 #[("COLORFGBG", some "0;default;15")]
+  let dark ← f.tty
+  check (dark.contains "\x1b[1;38;5;75m📁" && light.contains "\x1b[1;38;5;25m📁") "automatic dark and light palettes"
+  let absent := #[("COLORFGBG", none)]
+  let classic ← f.tty #["--theme=terminal"] 96 absent
+  check (classic.contains "\x1b[1;34m📁" && !classic.contains "38;5;" && !classic.contains "\x1b]")
+    "terminal palette uses the terminal's own slots without a query"
+  check ((← f.tty #[] 96 #[("TERM", some "xterm"), ("COLORFGBG", none)]) == classic) "basic-color terminal"
+  let direct ← f.tty #[] 96 #[("TERM", some "xterm"), ("COLORTERM", some "truecolor")]
+  check (direct == dark) "truecolor terminal supports the indexed palette"
+  let pinned ← f.tty #["--theme=dark"] 96 #[("COLORFGBG", some "0;15")]
+  check (pinned.contains "\x1b[1;38;5;75m📁" && !pinned.contains "\x1b]") "explicit theme precedence"
+  let lsColors := #[("COLORFGBG", some "0;15"), ("LS_COLORS", some "*.lean=4;38;5;201")]
+  check ((← f.tty #["--icons=never"] 96 lsColors).contains "\x1b[4;38;5;201mApp.lean") "verbatim dircolors override"
+  for args in [#["--color=never"], #["--json", "--color=always"], #["-0", "--color=always"]] do
+    check (!(← f.tty args 96 absent).contains '\x1b') s!"no query or styles for {args}"
+  check (!(← f.tty #[] 96 (absent.push ("NO_COLOR", some "1"))).contains '\x1b') "NO_COLOR skips the background query"
+  let piped := { f with env := f.env ++ #[
+    ("TERM", some "xterm-256color"), ("COLORFGBG", some "0;15"), ("NO_COLOR", none)
+  ] }
+  let forced ← piped.ok #["--color=always", "-d", "src"]
+  check (forced == "\x1b[1;38;5;25msrc\x1b[0m\n") "forced indexed color in a pipe uses the background hint"
+  let fixedLight ← f.tty #["--theme=light"] 96 absent
+  check (fixedLight.contains "\x1b[1;38;5;25m📁" && !fixedLight.contains "\x1b]") "pinned light skips the query"
+  check ((← f.run #["--theme=missing"]).code == 2) "unknown theme"
+  let liveLight ← f.backgroundExchange (some "\x1b]11;rgb:ffff/FFFF/ffff\x07")
+  check (liveLight.contains "\x1b[1;38;5;25m📁") "OSC 11 light background with BEL"
+  let liveDark ← f.backgroundExchange (some "\x1b]11;rgb:1/11/111\x1b\\")
+  check (liveDark.contains "\x1b[1;38;5;75m📁") "OSC 11 dark background with ST"
+  let invalid ← f.backgroundExchange (some "\x1b]11;rgb:bad!/0/0\x07")
+  check (invalid.contains "\x1b[1;38;5;75m📁" && !invalid.contains "bad!") "invalid reply uses the fallback"
+  let silent ← f.backgroundExchange none
+  check (silent.contains "\x1b[1;38;5;75m📁") "silent terminal completes with the fallback palette"
 
 private def childCounts (f : Fixture) : IO Unit := do
   f.shell "mkdir -p empty few/deep many; touch few/.hidden few/item few/deep/child; ln -s few link"
@@ -332,6 +430,9 @@ private def preferences (f : Fixture) : IO Unit := do
   let explicit ← f.tty #["-lH", "--icons=auto", "--summary", "f2"]
   check (explicit.contains "📄" && explicit.contains "MODE" && explicit.contains "1 file")
     "explicit decorations override preferences"
+  IO.FS.writeFile path "--theme=light\n"
+  check ((← f.tty #["-d", "config"]).contains "\x1b[1;38;5;25m📁") "theme from the options file"
+  check ((← f.tty #["-d", "config", "--theme=dark"]).contains "\x1b[1;38;5;75m📁") "command-line theme override"
   IO.FS.writeFile path "{bad"
   check ((← f.run #[]).code == 2 && (← f.ok #["--help"]).contains "--no-config") "malformed config diagnostic"
   check ((← f.ok #["--no-config", "--type=file"]) == "f2\nf10\n") "bypass malformed configuration"
@@ -346,7 +447,7 @@ def main : IO Unit := do
     let suites : List (String × (Fixture → IO Unit)) := [
       ("listing", listing), ("worktree", gitIntegration), ("conflicts", gitConflicts), ("inventory", fileQueries),
       ("comparison", comparison), ("pipelines", pipelines), ("preferences", preferences),
-      ("terminal", terminal), ("directory counts", childCounts), ("permissions", permissionErrors)
+      ("terminal", terminal), ("themes", themes), ("directory counts", childCounts), ("permissions", permissionErrors)
     ]
     for (name, test) in suites do
       let root := dir / name

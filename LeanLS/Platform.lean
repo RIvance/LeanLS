@@ -41,6 +41,10 @@ opaque localTime (seconds : Int64) : IO String
 @[extern "lls_terminal_width"]
 opaque terminalWidth : BaseIO Nat
 
+/-- Query a foreground terminal for its default background. Return only the payload of a complete OSC 11 reply. -/
+@[extern "lls_background_report"]
+opaque backgroundReport (timeoutMs : UInt32) : IO (Option ByteArray)
+
 @[extern "lls_init_locale"]
 opaque initLocale : BaseIO Unit
 

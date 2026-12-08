@@ -46,14 +46,42 @@ private def operands (actions : Array Action) : IO (List Path) := do
     | _ => pure ()
   return if !hasSource && paths.isEmpty then [Path.dot] else paths.toList
 
-private def environment (out : IO.FS.Stream) : IO Environment := do
+private def colorDepth (term : String) : IO ColorDepth := do
+  if term == "dumb" then return .mono
+  let advertised := term.toLower.splitOn "-"
+  let direct := ((← IO.getEnv "COLORTERM").getD "").toLower
+  if direct == "truecolor" || direct == "24bit" || advertised.contains "256color" || advertised.contains "direct" then
+    return .indexed
+  if !term.isEmpty then
+    -- Other TERM names may advertise indexed colors through their terminfo entry.
+    let info ← try some <$> IO.Process.output { cmd := "tput", args := #["colors"] } catch _ => pure none
+    if let some result := info then
+      if result.exitCode == 0 then
+        if let some n := result.stdout.trimAscii.toString.toInt? then
+          return if n ≥ 256 then .indexed else if n > 0 then .basic else .mono
+  return .basic
+
+private def environment (out : IO.FS.Stream) (o : Options) : IO Environment := do
   let tty ← out.isTty
-  let style := tty && (← IO.getEnv "TERM") != some "dumb"
+  let term := (← IO.getEnv "TERM").getD ""
+  let style := tty && term != "dumb"
   let autoColor := style && ((← IO.getEnv "NO_COLOR").getD "").isEmpty
+  let depth ← if o.format == .terminal && o.color.enabled autoColor then colorDepth term else pure .mono
   let detected ← Platform.terminalWidth
   let width := ((← IO.getEnv "COLUMNS").bind String.toNat?).filter (· > 0)
   let now := (← Std.Time.Timestamp.now).toNanosecondsSinceUnixEpoch.val
-  return ⟨tty, style, autoColor, width.getD (if detected == 0 then 80 else detected), now⟩
+  return ⟨tty, style, autoColor && depth != .mono, width.getD (if detected == 0 then 80 else detected), now, depth⟩
+
+private def displayColors
+  (theme : ThemeChoice) (env : Environment) (view : View) (stdinOperands : Bool)
+: IO ColorScheme := do
+  if !view.color then return .off
+  if env.colorDepth != .indexed || theme == .terminal then return .basic
+  if theme == .dark || theme == .light then return .forBackground theme none
+  let hint := (← IO.getEnv "COLORFGBG").bind RGB.ofColorFGBG
+  if hint.isSome || !env.style || stdinOperands then return .forBackground theme hint
+  let report ← try Platform.backgroundReport 75 catch _ => pure none
+  return .forBackground theme (report.bind String.fromUTF8? |>.bind RGB.ofReport)
 
 private def usage (error : UsageError) : IO UInt32 := do
   IO.eprintln s!"lls: {error.message}\nTry 'lls --help' for usage."
@@ -74,7 +102,7 @@ private def execute (args : List String) : IO UInt32 := do
   let options := actions.foldl (fun o a => if let .set f := a then f o else o) defaults
   Platform.initLocale
   let out ← IO.getStdout
-  let env ← environment out
+  let env ← environment out options
   let (scan, view) ← match options.resolve env with
     | .ok request => pure request
     | .error e => return ← usage e
@@ -85,12 +113,14 @@ private def execute (args : List String) : IO UInt32 := do
   for issue in issues do IO.eprintln s!"lls: {issue.path.display}: {issue.operation}: {reason issue.cause}"
   try
     if view.format == .terminal then
-      let palette ← if view.color then do
+      let stdinOperands := actions.any fun a => if let .source p := a then p == Path.ofString "-" else false
+      let colors ← displayColors options.theme env view stdinOperands
+      let dircolors ← if view.color then do
           let value ← IO.getEnv "LS_COLORS"
-          pure (Palette.fromEnv (value.getD ""))
+          pure (DirColors.fromEnv (value.getD ""))
         else pure {}
       let cwd ← if view.hyperlink then Platform.realPath Path.dot else pure Path.dot
-      Terminal.write ⟨view, palette, cwd, env.now⟩ out groups
+      Terminal.write ⟨view, colors, dircolors, cwd, env.now⟩ out groups
     else writeMachine out view.format groups
     out.flush
   catch e =>

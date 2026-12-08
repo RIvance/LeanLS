@@ -4,20 +4,21 @@ namespace LeanLS
 
 structure Terminal where
   view : View
-  palette : Palette
+  colors : ColorScheme
+  dircolors : DirColors
   cwd : Path
   now : Int
 
-private def gitCell (color : Bool) (mark : Option Git.Mark) : Cell := Id.run do
-  let paint := fun text sgr => (Cell.plain text).paint color sgr
-  let some m := mark | return paint "–" "2"
-  if m.status.conflicted then return paint m.status.code "1;31"
+private def gitCell (colors : ColorScheme) (mark : Option Git.Mark) : Cell := Id.run do
+  let paint := fun text face => (Cell.plain text).paint colors face
+  let some m := mark | return paint "–" .muted
+  if m.status.conflicted then return paint m.status.code (.bold .red)
   match m.status with
-  | .clean => return if m.below > 0 then paint s!"~{m.below}" "33" else paint "·" "2"
-  | .ignored => return paint "!!" "2;90"
-  | .untracked => return paint "??" "35"
+  | .clean => return if m.below > 0 then paint s!"~{m.below}" (.ink .amber) else paint "·" .muted
+  | .ignored => return paint "!!" .ignored
+  | .untracked => return paint "??" (.ink .violet)
   | .tracked i w _ =>
-    return paint (String.singleton i.char) "32" ++ paint (String.singleton w.char) "33"
+    return paint (String.singleton i.char) (.ink .green) ++ paint (String.singleton w.char) (.ink .amber)
 
 private def Terminal.name (t : Terminal) (r : Row) : Cell := Id.run do
   let e := r.entry
@@ -27,36 +28,36 @@ private def Terminal.name (t : Terminal) (r : Row) : Cell := Id.run do
     | none => if usePath then e.path else e.name
   let suffix := if t.view.classify then indicator e.info else ""
   let mut name := Cell.plain (path.display ++ suffix)
-  if t.view.icons.isSome || t.view.color then
-    let style := t.palette.appearance e
+  if t.view.icons.isSome || t.colors.enabled then
+    let style := t.dircolors.appearance e
     if let some theme := t.view.icons then
       let glyph := Cell.plain (style.icon theme)
       let width := if theme == .unicode then 2 else 1
       name := Cell.plain (glyph.pad width false ++ " ") ++ name
-    name := name.paint t.view.color (if r.contextOnly then "2" else style.color)
+    name := name.paint t.colors (if r.contextOnly then .muted else style.face)
   if t.view.hyperlink then name := name.linked (t.cwd.join e.path)
-  let guide := (Cell.plain r.branches).paint t.view.color "2"
+  let guide := (Cell.plain r.branches).paint t.colors .muted
   let mut result := guide ++ name
   if t.view.inlineGit then
     if let some m := e.git then
       if m.status != .clean || m.below > 0 then
-        let code := gitCell t.view.color (some m)
+        let code := gitCell t.colors (some m)
         let badge := if m.status matches .tracked .. then
-            (Cell.plain "[").paint t.view.color "2" ++ code ++ (Cell.plain "]").paint t.view.color "2"
+            (Cell.plain "[").paint t.colors .muted ++ code ++ (Cell.plain "]").paint t.colors .muted
           else code
         result := result ++ Cell.plain " " ++ badge
   if t.view.long then
     if let some link := e.link then
-      let (style, note) := match link.health with
-        | .present => ("2", "")
-        | .broken => ("31", " [broken]")
-        | .inaccessible => ("33", " [inaccessible]")
-      result := result ++ (Cell.plain (" → " ++ link.target.display ++ note)).paint t.view.color style
+      let (style, note) : Face × String := match link.health with
+        | .present => (.muted, "")
+        | .broken => (.ink .red, " [broken]")
+        | .inaccessible => (.ink .amber, " [inaccessible]")
+      result := result ++ (Cell.plain (" → " ++ link.target.display ++ note)).paint t.colors style
     if let some (Git.Status.tracked _ _ (some source)) := e.git.map (·.status) then
-      result := result ++ (Cell.plain ("  ← " ++ source.display)).paint t.view.color "2"
+      result := result ++ (Cell.plain ("  ← " ++ source.display)).paint t.colors .muted
   if let some rule := e.git.bind (·.rule) then
     let note := s!"  ← {rule.source.display}:{rule.line}  {rule.pattern.display}"
-    result := result ++ (Cell.plain note).paint t.view.color "2"
+    result := result ++ (Cell.plain note).paint t.colors .muted
   return result
 
 private def identityNames (rows : Array Row) (group : Bool) : IO (Std.HashMap Nat String) := do
@@ -68,50 +69,50 @@ private def identityNames (rows : Array Row) (group : Bool) : IO (Std.HashMap Na
     names := names.insert id ((name.map Path.display).getD (toString id))
   return names
 
-private def itemsCell (count : Option (Except IO.Error ChildCount)) (color : Bool) : Cell :=
-  let (label, style) := match count with
-    | some (.ok (.exact 0)) => ("empty", "2")
-    | some (.ok (.exact 1)) => ("1 item", "34")
-    | some (.ok (.exact n)) => (s!"{n} items", "34")
-    | some (.ok (.moreThan n)) => (s!"{n}+ items", "1;34")
-    | some (.error _) => ("?", "33")
-    | none => ("–", "2")
-  (Cell.plain label).paint color style
+private def itemsCell (count : Option (Except IO.Error ChildCount)) (colors : ColorScheme) : Cell :=
+  let (label, style) : String × Face := match count with
+    | some (.ok (.exact 0)) => ("empty", .muted)
+    | some (.ok (.exact 1)) => ("1 item", .ink .blue)
+    | some (.ok (.exact n)) => (s!"{n} items", .ink .blue)
+    | some (.ok (.moreThan n)) => (s!"{n}+ items", .bold .blue)
+    | some (.error _) => ("?", .ink .amber)
+    | none => ("–", .muted)
+  (Cell.plain label).paint colors style
 
 private def Terminal.cell
   (t : Terminal) (users groups : Std.HashMap Nat String) (r : Row) (column : Column)
 : IO Cell := do
   let e := r.entry
   let s := e.info
-  let size := fun n => sizeCell n t.view.bytes t.view.color
-  let paint := fun text sgr => (Cell.plain text).paint t.view.color sgr
+  let size := fun n => sizeCell n t.view.bytes t.colors
+  let paint := fun text face => (Cell.plain text).paint t.colors face
   match column with
   | .name => return t.name r
   | .change =>
     let some c := r.compared | return Cell.plain "–"
-    let color := match c.difference with
-      | .added _ => "32"
-      | .removed _ => "31"
-      | .both _ _ _ => "33"
-    return (Cell.plain c.difference.label).paint t.view.color color
-  | .git => return gitCell t.view.color e.git
-  | .mode => return permissionCell s t.view.color
+    let color : Face := match c.difference with
+      | .added _ => .ink .green
+      | .removed _ => .ink .red
+      | .both _ _ _ => .ink .amber
+    return (Cell.plain c.difference.label).paint t.colors color
+  | .git => return gitCell t.colors e.git
+  | .mode => return permissionCell s t.colors
   | .octal => return Cell.plain (octalMode s.mode)
-  | .links => return paint (toString s.links) (if s.kind != .directory && s.links > 1 then "1;35" else "2")
-  | .owner => return paint users[s.uid]! "33" ++ paint ":" "2" ++ paint groups[s.gid]! "36"
-  | .user => return paint users[s.uid]! "33"
-  | .group => return paint groups[s.gid]! "36"
+  | .links => return paint (toString s.links) (if s.kind != .directory && s.links > 1 then .bold .violet else .muted)
+  | .owner => return paint users[s.uid]! (.ink .gold) ++ paint ":" .muted ++ paint groups[s.gid]! (.ink .teal)
+  | .user => return paint users[s.uid]! (.ink .gold)
+  | .group => return paint groups[s.gid]! (.ink .teal)
   | .uid => return Cell.plain (toString s.uid)
   | .gid => return Cell.plain (toString s.gid)
   | .inode => return Cell.plain (toString s.inode)
   | .size | .contents =>
     if column == .contents && s.kind == .directory && e.total == .unmeasured then
-      return itemsCell e.childCount t.view.color
-    return (e.size.map size).getD (paint "?" "2")
+      return itemsCell e.childCount t.colors
+    return (e.size.map size).getD (paint "?" .muted)
   | .allocated => return size s.allocated
-  | .modified => dateCell t.view.date t.now s.modified t.view.color
-  | .accessed => dateCell t.view.date t.now s.accessed t.view.color
-  | .changed => dateCell t.view.date t.now s.changed t.view.color
+  | .modified => dateCell t.view.date t.now s.modified t.colors
+  | .accessed => dateCell t.view.date t.now s.accessed t.colors
+  | .changed => dateCell t.view.date t.now s.changed t.colors
 
 private def Terminal.columns (t : Terminal) (rows : Array Row) : Array Column := Id.run do
   if let some custom := t.view.columns then return custom.toArray
@@ -151,7 +152,7 @@ private def Terminal.table
   let groups ← if columns.contains .group || columns.contains .owner then identityNames rows true else pure {}
   let mut records := #[]
   if t.view.headers then
-    records := records.push (columns.map fun c => (Cell.plain c.title).paint t.view.color "1;36")
+    records := records.push (columns.map fun c => (Cell.plain c.title).paint t.colors (.bold .sky))
   for row in rows do records := records.push (← columns.mapM (t.cell users groups row))
   let widths := records.foldl (fun w cells => w.zipWith (fun n c => max n c.width) cells)
     (Array.replicate columns.size 0)
@@ -207,24 +208,26 @@ private def Totals.add (totals : Totals) (row : Row) : Totals := Id.run do
   | .ignored => return { next with ignored := next.ignored + 1 }
   | .clean => return next
 
-private def Totals.labels (t : Totals) (view : View) : List (List Cell) := Id.run do
-  let label := fun (n : Nat) (one many style : String) =>
-    if n == 0 then [] else [(Cell.plain s!"{n} {if n == 1 then one else many}").paint view.color style]
-  let entries := label t.files "file" "files" "" ++ label t.directories "directory" "directories" "34" ++
-    label t.links "link" "links" "36" ++ label t.other "other" "other" ""
-  if entries.isEmpty then return [[(Cell.plain "0 entries").paint view.color "2"]]
+private def Totals.labels (t : Totals) (view : View) (colors : ColorScheme) : List (List Cell) := Id.run do
+  let label := fun (n : Nat) (one many : String) (style : Face) =>
+    if n == 0 then [] else [(Cell.plain s!"{n} {if n == 1 then one else many}").paint colors style]
+  let entries := label t.files "file" "files" .plain ++ label t.directories "directory" "directories" (.ink .blue) ++
+    label t.links "link" "links" (.ink .teal) ++ label t.other "other" "other" .plain
+  if entries.isEmpty then return [[(Cell.plain "0 entries").paint colors .muted]]
   let size := if view.bytes then s!"{t.bytes} B" else humanSize t.bytes
-  let space := if t.files == 0 then [] else [(Cell.plain (size ++ " in files")).paint view.color "2"]
-  let git := label t.conflicts "conflict" "conflicts" "1;31" ++ label t.staged "staged" "staged" "32" ++
-    label t.unstaged "unstaged" "unstaged" "33" ++ label t.untracked "untracked" "untracked" "35" ++
-    label t.ignored "ignored" "ignored" "2;90"
+  let space := if t.files == 0 then [] else [(Cell.plain (size ++ " in files")).paint colors .muted]
+  let git := label t.conflicts "conflict" "conflicts" (.bold .red) ++ label t.staged "staged" "staged" (.ink .green) ++
+    label t.unstaged "unstaged" "unstaged" (.ink .amber) ++ label t.untracked "untracked" "untracked" (.ink .violet) ++
+    label t.ignored "ignored" "ignored" .ignored
   return [entries ++ space, git]
 
-private def writeSummary (out : IO.FS.Stream) (groups : Array Section) (view : View) : IO Unit := do
+private def writeSummary
+  (out : IO.FS.Stream) (groups : Array Section) (view : View) (colors : ColorScheme)
+: IO Unit := do
   let totals := groups.foldl (fun acc g => g.rows.foldl Totals.add acc) {}
-  let sep := (Cell.plain " · ").paint view.color "2"
+  let sep := (Cell.plain " · ").paint colors .muted
   let mut line := Cell.plain ""
-  for labels in totals.labels view do
+  for labels in totals.labels view colors do
     if labels.isEmpty then continue
     let width := labels.foldl (fun n c => n + c.width) ((labels.length - 1) * sep.width)
     if line.width > 0 && line.width + sep.width + width > view.width then
@@ -242,13 +245,13 @@ def Terminal.write (t : Terminal) (out : IO.FS.Stream) (groups : Array Section) 
   for i in [:groups.size] do
     let g := groups[i]!
     if i > 0 then out.putStrLn ""
-    if let some h := g.heading then out.putStrLn ((Cell.plain h).paint t.view.color "1").text
+    if let some h := g.heading then out.putStrLn ((Cell.plain h).paint t.colors .strong).text
     let columns := t.columns g.rows
     if columns != #[Column.name] || t.view.headers then t.table out g.rows columns
     else if t.view.layout == .grid then grid out (g.rows.map t.name) t.view.width
     else for r in g.rows do out.putStrLn (t.name r).text
   if t.view.summary then
     if (t.view.adaptiveLong.isSome || t.view.inlineGit) && groups.any (!·.rows.isEmpty) then out.putStrLn ""
-    writeSummary out groups t.view
+    writeSummary out groups t.view t.colors
 
 end LeanLS
