@@ -28,7 +28,11 @@ drwxr-xr-x  dev:staff        1 item  2h ago            ~1   📁 src
 
 ## Install
 
-On Linux or macOS, build with [elan](https://lean-lang.org/install/) and a C compiler. Lake uses the project's pinned Lean toolchain. Git on your `PATH` enables worktree features.
+With Nix flakes on x86-64 Linux, ARM64 Linux, or Apple silicon, run `nix run . -- -l` from the checkout.
+`nix build` puts both commands in `result/bin`. Use `nix develop` for a shell with Lean, Lake and a C compiler,
+or `nix flake check` to run the test suite.
+
+To build directly with Lake on Linux or macOS, install [elan](https://lean-lang.org/install/) and a C compiler. Lake uses the project's pinned Lean toolchain. Git on your `PATH` enables worktree features.
 
 ```sh
 lake build
