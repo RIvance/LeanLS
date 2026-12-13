@@ -52,12 +52,12 @@ private def Terminal.name (t : Terminal) (r : Row) : Cell := Id.run do
         | .present => (.muted, "")
         | .broken => (.ink .red, " [broken]")
         | .inaccessible => (.ink .amber, " [inaccessible]")
-      result := result ++ (Cell.plain (" → " ++ link.target.display ++ note)).paint t.colors style
+      result := result.annotate ((Cell.plain (" → " ++ link.target.display ++ note)).paint t.colors style)
     if let some (Git.Status.tracked _ _ (some source)) := e.git.map (·.status) then
-      result := result ++ (Cell.plain ("  ← " ++ source.display)).paint t.colors .muted
+      result := result.annotate ((Cell.plain ("  ← " ++ source.display)).paint t.colors .muted)
   if let some rule := e.git.bind (·.rule) then
     let note := s!"  ← {rule.source.display}:{rule.line}  {rule.pattern.display}"
-    result := result ++ (Cell.plain note).paint t.colors .muted
+    result := result.annotate ((Cell.plain note).paint t.colors .muted)
   return result
 
 private def identityNames (rows : Array Row) (group : Bool) : IO (Std.HashMap Nat String) := do
@@ -126,22 +126,36 @@ private def Terminal.columns (t : Terminal) (rows : Array Row) : Array Column :=
   let basic := if t.view.long then #[.mode, .links, .user, .group, .size, .modified, .name] else #[.name]
   return change ++ git ++ basic
 
-private def tableColumns (view : View) (columns : Array Column) (widths : Array Nat) : Array Nat := Id.run do
+private def tableLayout
+  (view : View) (columns : Array Column) (widths : Array Nat) (records : Array (Array Cell))
+: Array Nat × String := Id.run do
   let all := Array.range columns.size
-  if view.adaptiveLong.isNone then return all
-  -- Reserve room for a recognizable name. Long names and link targets can still use the rest of the line.
-  let required := fun (indices : Array Nat) => indices.foldl (fun n i =>
-    n + (if columns[i]! == .name then min 14 widths[i]! else widths[i]!)) (2 * (indices.size - 1))
-  let mut visible := all
-  for column in [Column.owner, .links, .mode, .modified, .git, .size, .contents] do
-    if required visible ≤ view.width then break
-    visible := visible.filter (columns[·]! != column)
-  return visible
+  if view.adaptiveLong.isNone then return (all, "  ")
+  let some name := columns.findIdx? (· == .name) | return (all, "  ")
+  let widthOf := fun column => (columns.findIdx? (· == column)).map (fun i => widths[i]! + 1)
+  let change := (widthOf .change).getD 0
+  let size := (widthOf .contents <|> widthOf .size).getD 0
+  -- Allow annotations to wrap when fitting them would crowd out the last detail column.
+  let fixed := change + min size ((widthOf .git).getD size)
+  let reserve := records.foldl (fun n cells =>
+    let cell := cells[name]!
+    let w := if fixed + cell.width ≤ view.width then cell.width else cell.labelWidth.getD cell.width
+    if change + w ≤ view.width then max n w else n) (min 14 widths[name]!)
+  let mut used := reserve + change
+  let mut keep := [Column.name, .change]
+  for column in [Column.size, .contents, .git, .modified, .mode, .links, .owner] do
+    if let some cost := widthOf column then
+      if used + cost ≤ view.width then
+        keep := column :: keep
+        used := used + cost
+  let visible := all.filter (keep.contains columns[·]!)
+  let separator := if used + (visible.size - 1) ≤ view.width then "  " else " "
+  return (visible, separator)
 
 private def tableLine
-  (cells : Array Cell) (widths : Array Nat) (columns : Array Column) (visible : Array Nat)
+  (cells : Array Cell) (widths : Array Nat) (columns : Array Column) (visible : Array Nat) (separator : String)
 : String :=
-  String.intercalate "  " (visible.mapIdx fun pos i =>
+  String.intercalate separator (visible.mapIdx fun pos i =>
     let right := columns[i]!.numeric
     if pos + 1 == visible.size && !right then cells[i]!.text else cells[i]!.pad widths[i]! right).toList
 
@@ -156,8 +170,8 @@ private def Terminal.table
   for row in rows do records := records.push (← columns.mapM (t.cell users groups row))
   let widths := records.foldl (fun w cells => w.zipWith (fun n c => max n c.width) cells)
     (Array.replicate columns.size 0)
-  let visible := tableColumns t.view columns widths
-  for cells in records do out.putStrLn (tableLine cells widths columns visible)
+  let (visible, separator) := tableLayout t.view columns widths records
+  for cells in records do out.putStrLn (tableLine cells widths columns visible separator)
 
 private def gridWidths (cells : Array Cell) (count : Nat) : Array Nat :=
   cells.zipIdx.foldl (fun w (cell, i) => w.modify (i % count) (max cell.width)) (Array.replicate count 0)

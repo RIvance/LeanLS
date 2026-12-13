@@ -88,13 +88,18 @@ structure View where
 structure Cell where
   text : String
   width : Nat
+  /-- Width before any trailing annotation, such as a symlink target. -/
+  labelWidth : Option Nat := none
   deriving Inhabited
 
 namespace Cell
 
-def plain (text : String) : Cell := ⟨text, Platform.cellWidth text⟩
+def plain (text : String) : Cell := { text, width := Platform.cellWidth text }
 
-instance : Append Cell := ⟨fun a b => ⟨a.text ++ b.text, a.width + b.width⟩⟩
+instance : Append Cell := ⟨fun a b => { text := a.text ++ b.text, width := a.width + b.width }⟩
+
+def annotate (cell note : Cell) : Cell :=
+  { cell ++ note with labelWidth := some (cell.labelWidth.getD cell.width) }
 
 def paint (cell : Cell) (colors : ColorScheme) (face : Face) : Cell :=
   let sgr := colors.sgr face

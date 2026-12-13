@@ -75,7 +75,6 @@ private structure Branch where
   ancestors : Std.HashSet (Nat × Nat) := {}
 
 private partial def visit (s : Scan) (initial : Entry) (absolute : Path) (branch : Branch) : WalkM Visit := do
-  if s.select.git == .visible && initial.git.any (·.status == .ignored) then return {}
   let mut entry := initial
   let mut children := #[]
   let mut bytes := some (if entry.info.kind == .file then entry.info.size else 0)
@@ -109,7 +108,7 @@ private partial def visit (s : Scan) (initial : Entry) (absolute : Path) (branch
         let admin := branch.admin || gitAdmin name
         let access := if admin then .outside else active
         let git := access.root.bind fun root => marks[location.relativeTo root]?
-        if s.select.git == .visible && git.any (·.status == .ignored) then continue
+        if s.select.git.excludes git then continue
         if let some info ← attempt path "stat" (Platform.stat path) then
           let child := { path, name, depth := entry.depth + 1, info, git : Entry }
           let result ← visit s child location { branch with access, admin, ancestors }
@@ -180,6 +179,9 @@ private def scanOperands (s : Scan) (paths : List Path) : WalkM (Array Root) := 
     let session := (arg.repo.bind (sessions[·]?)).getD {}
     if session.marks.isNone && s.select.git != .any then continue
     let git := arg.repo.bind fun root => session.marks.bind (·[arg.absolute.relativeTo root]?)
+    if s.select.git.excludes git then
+      roots := roots.push { operand := arg.path, contents, pruned := true }
+      continue
     let entry := { path := arg.path, name := arg.path.name, depth := 0, info := arg.info, git : Entry }
     let branch : Branch := {
       access := session.access, admin := gitAdmin arg.absolute.name, rootDevice := arg.info.device
@@ -188,7 +190,7 @@ private def scanOperands (s : Scan) (paths : List Path) : WalkM (Array Root) := 
     let nodes := match result.node with
       | some n => if contents then n.children else #[n]
       | none => #[]
-    roots := roots.push ⟨arg.path, contents, nodes⟩
+    roots := roots.push { operand := arg.path, contents, nodes }
   return roots
 
 /-- Operands are independent. Failures retain their path and operation while readable siblings are listed. -/

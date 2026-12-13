@@ -54,7 +54,8 @@ With `~/.local/bin` on your `PATH`, try `lls` and `lls -l`. To run directly from
 - **Mode** colors the read, write, execute and special permission bits. **Owner** reads `user:group`.
   A **Links** column appears when a listed file has multiple hard links. Symlinks show their targets and flag
   broken or inaccessible destinations.
-- **Narrow terminals** keep filenames intact and drop lower-priority columns as space gets tight.
+- **Narrow terminals** tighten the spacing between columns, then drop lower-priority columns to fit filenames.
+  Long link targets and names wider than the terminal can wrap.
   Use `--columns=mode,owner,modified,name` to keep a specific set at any width. `--no-header` hides column labels
   and `--no-summary` hides the footer.
 
@@ -84,8 +85,9 @@ priority. Set `NO_COLOR=1` to turn off ANSI styling while keeping icons and Git 
 
 | Find | Command |
 | --- | --- |
+| Long listing with Git-ignored files hidden | `lls -li` |
 | Staged and unstaged changes in context | `lls -lT --changes` |
-| Source files grouped by directory | `lls -T --match '*.lean' --no-ignored` |
+| Source files grouped by directory | `lls -Ti --match '*.lean'` |
 | The rule hiding a specific path | `lls -d --explain-ignore build/app` |
 | Files modified in the last two days | `lls -R --type=file --since=2d --sort=modified` |
 | Octal permissions and ownership, including dotfiles | `lls -la --columns=octal,owner,name` |
@@ -93,14 +95,17 @@ priority. Set `NO_COLOR=1` to turn off ANSI styling while keeping icons and Git 
 
 The grid marks changed entries beside their names. Long worktree listings align those marks in a Git column. The first position is the index (green) and the second is the worktree (yellow). For example, `MM` means the file has both staged and unstaged edits. Conflicts appear in red. `??` means untracked, `!!` means ignored, and `·` means Git reports no changes. A directory marked `~3` contains three changed or untracked paths, including tracked deletions. The footer counts the displayed entries. A file with both kinds of edits contributes to both totals.
 
-Use `--no-ignored` to prune ignored names and `--ignored` to select them. Git resolves nested ignore files, negations, worktree excludes and global rules. Tracked files keep their status even when their names match an ignore pattern. Use `--no-git` to skip Git entirely.
+Use `-i` (`--git-ignore` or `--no-ignored`) to skip Git-ignored files and directories. This also excludes their bytes
+from `--du` totals. Combine `-i` with `--changes` in either order. Use `--ignored` to see only ignored entries.
+Git resolves nested ignore files, negations, worktree excludes and global rules. Tracked files keep their status
+even when their names match an ignore pattern. Use `--no-git` to skip Git entirely.
 
 `--match` selects basenames using shell globs. Quote globs to pass them through your shell. Repeat `--match` for alternatives. `--exclude GLOB` prunes matching entries before descent. A filtered tree retains the directories leading to a match. `-L N` sets the depth, with immediate children at depth 1. Recursive listings show full operand-relative paths. Traversal leaves symlinks intact. A trailing slash on a directory link explicitly opens its target. Use `-a` for hidden names and `-x` to stay on the operand's filesystem. A nested `.git` directory is shown with `-a` and traversed only when supplied as an operand.
 
 ## Inspect disk usage and copies
 
 ```sh
-lls --du --depth 1 --no-ignored        # Size of each visible directory and file
+lls -i --du --depth 1                  # Size of each visible directory and file
 lls --du --top 8                       # Largest directories across the tree
 lls --top 10 --min-size 4MiB           # Largest individual files
 lls --top 5 --sort modified src tests  # Newest files across two roots

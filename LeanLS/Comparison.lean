@@ -96,7 +96,7 @@ private partial def compareChildren
 def compareDirectories (scan : Scan) (left right : Path) : IO (Array (Tree Compared) × Array Issue) := do
   -- Discovery exclusions define the two visible trees. Size, date, kind and name selection
   -- apply after pairing so a counterpart outside a value range cannot turn a change into an addition.
-  let git := if scan.select.git == .visible then GitFilter.visible else .any
+  let git := if scan.select.git.prunesIgnored then GitFilter.visible else .any
   let listing ← { scan with select := { git }, search := .browse : Scan }.run [left, right]
   if !listing.issues.isEmpty then return (#[], listing.issues)
   let [a, b] := listing.roots.toList | throw (IO.userError "incomplete directory comparison")

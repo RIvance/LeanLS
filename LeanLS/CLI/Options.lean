@@ -88,8 +88,8 @@ def Options.resolve (o : Options) (env : Environment) : Except UsageError (Scan 
   let overview := interactive && browse && (o.long || layout != .lines)
   let summary := o.summary.getD overview
   let inlineGit := overview && !o.long && !o.totalSize && o.git != some true
-  let needStatus := o.git == some true || columnGit || o.select.git == .changes || o.format == .json || o.long ||
-    inlineGit || summary
+  let needStatus := o.git == some true || columnGit || (o.select.git matches .changes _) ||
+    o.format == .json || o.long || inlineGit || summary
   let enabled := o.git.getD (requireGit || o.format == .json || (o.format == .terminal && (color || needStatus)))
   let git := if !enabled then Git.Demand.off else if needStatus || recursive || o.totalSize ||
     depth.any (· > 1) then .status else .rules
@@ -179,10 +179,6 @@ private def parseSort := choice [
 
 def whenValue := choice [("auto", When.auto), ("always", .always), ("never", .never)]
 
-private def gitFilter (v : GitFilter) (o : Options) : Options :=
-  let selection := if o.select.git == .changes && v == .visible then .changes else v
-  { o with select.git := selection }
-
 private def display : List Flag := [
   switch ["-1", "--oneline"] "One name per line (the default in pipes)" fun o => { o with layout := some .lines },
   switch ["-G", "--grid"] "Fit names across the terminal" fun o => { o with layout := some .grid },
@@ -259,9 +255,11 @@ private def worktree : List Flag := [
   switch ["--git"] "Show index and worktree status, with changed-path counts on directories"
     fun o => { o with git := some true },
   switch ["--no-git"] "Skip Git integration" fun o => { o with git := some false },
-  switch ["--no-ignored", "--git-ignore"] "Prune Git-ignored entries" (gitFilter .visible),
-  switch ["--ignored"] "Select Git-ignored entries" (gitFilter .ignored),
-  switch ["--changes"] "Select changed or untracked entries and changed directories" (gitFilter .changes),
+  switch ["-i", "--git-ignore", "--no-ignored"] "Prune Git-ignored entries" fun o =>
+    { o with select.git := if o.select.git matches .changes _ then .changes true else .visible },
+  switch ["--ignored"] "Select Git-ignored entries" fun o => { o with select.git := .ignored },
+  switch ["--changes"] "Select changed or untracked entries and changed directories" fun o =>
+    { o with select.git := .changes o.select.git.prunesIgnored },
   switch ["--explain-ignore"] "Show the source, line and pattern of each matching ignore rule"
     fun o => { o with explain := true }
 ]

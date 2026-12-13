@@ -7,8 +7,17 @@ inductive SortKey where
   deriving Inhabited, BEq
 
 inductive GitFilter where
-  | any | visible | ignored | changes
+  | any | visible | ignored
+  | changes (pruneIgnored : Bool := false)
   deriving Inhabited, BEq
+
+/-- Pruning applies before descent and byte accounting, even when row selection is deferred for a diff. -/
+def GitFilter.prunesIgnored : GitFilter → Bool
+  | .visible | .changes true => true
+  | _ => false
+
+def GitFilter.excludes (filter : GitFilter) (mark : Option Git.Mark) : Bool :=
+  filter.prunesIgnored && mark.any (·.status == .ignored)
 
 inductive Search where
   | browse | top (count : Nat) | duplicates | diff
@@ -69,11 +78,11 @@ def Selection.accepts (s : Selection) (e : Entry) : Bool :=
   (s.kinds.isEmpty || s.kinds.contains e.info.kind) &&
   (s.minSize.all fun lo => e.size.any (lo ≤ ·)) && (s.maxSize.all fun hi => e.size.any (· ≤ hi)) &&
   (s.modifiedAfter.all (· ≤ e.info.modified)) && (s.modifiedBefore.all (e.info.modified ≤ ·)) &&
+  !s.git.excludes e.git &&
   match s.git with
-  | .any => true
-  | .visible => !e.git.any (·.status == .ignored)
+  | .any | .visible => true
   | .ignored => e.git.any (·.status == .ignored)
-  | .changes => e.git.any (·.dirty)
+  | .changes _ => e.git.any (·.dirty)
 
 /-- A visited directory may connect selected descendants while failing the selection predicate itself. -/
 structure Tree (α : Type) where
@@ -88,7 +97,9 @@ structure Root where
   operand : Path
   /-- A directory whose contents were requested supplies a heading rather than a result row. -/
   contents : Bool
-  nodes : Array Node
+  /-- A pruned operand keeps its place in a comparison but contributes no listing section. -/
+  pruned : Bool := false
+  nodes : Array Node := #[]
   deriving Inhabited
 
 structure Issue where

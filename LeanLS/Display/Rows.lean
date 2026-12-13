@@ -46,12 +46,13 @@ def sections (scan : Scan) (view : View) (results : Results) : Array Section := 
     let rows := rowsOf tree nodes fun c => { entry := c.difference.entry, compared := some c }
     return #[⟨some (left.display ++ " → " ++ right.display), rows⟩]
   | .browse listing =>
-    let files := scan.sortNodes ((listing.roots.filter (!·.contents)).flatMap (·.nodes))
+    let roots := listing.roots.filter (!·.pruned)
+    let files := scan.sortNodes ((roots.filter (!·.contents)).flatMap (·.nodes))
     let mut result := #[]
     if !files.isEmpty then result := result.push ⟨none, rowsOf false files makeRow⟩
-    for r in listing.roots do
+    for r in roots do
       if r.contents then
-        let heading := if tree || listing.roots.size > 1 then some r.operand.display else none
+        let heading := if tree || roots.size > 1 then some r.operand.display else none
         result := result.push ⟨heading, rowsOf tree r.nodes makeRow⟩
     return result
 

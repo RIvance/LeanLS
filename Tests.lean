@@ -129,7 +129,7 @@ private def listing (f : Fixture) : IO Unit := do
   check (failed.code == 1 && failed.stderr.contains "absent" && (String.fromUTF8! failed.bytes).contains "v2")
     "partial operand failure"
   for args in [#["--no-such-flag"], #["-L"], #["--width=0"], #["--date=bad"],
-      #["--no-git", "--changes"], #["--min-size=2MB", "--max-size=1MiB"]] do
+      #["--no-git", "--changes"], #["-li", "--no-git"], #["--min-size=2MB", "--max-size=1MiB"]] do
     let out ← f.run args
     check (out.code == 2 && out.bytes.isEmpty && !out.stderr.isEmpty) s!"usage diagnostics for {args}"
 
@@ -169,6 +169,15 @@ private def gitIntegration (f : Fixture) : IO Unit := do
   check ((← f.ok #["--changes", "--no-ignored", "-R"]) == changed) "pruning ignored paths preserves changes selection"
   let visible ← f.ok #["-R", "--git-ignore"]
   check (!visible.contains "cache" && visible.contains "src/keep.log") "ignored subtree pruning"
+  check ((← f.ok #["-Ri"]) == visible && (← f.ok #["--no-ignored", "-R"]) == visible) "Git ignore aliases"
+  check ((← f.ok #["-Ti", "cache"]).isEmpty && (← f.ok #["-Ti", "deep"]) == "deep\n")
+    "pruned roots and empty directories have distinct tree output"
+  check ((← f.ok #["-i", "cache", "src"]) == (← f.ok #["-i", "src"])) "pruned operands leave no headings"
+  let filtered ← f.tty #["-li", "src"] 96 #[("NO_COLOR", some "1")]
+  check (filtered.contains "GIT" && filtered.contains "keep.log" && filtered.contains "allow.log" &&
+    !filtered.contains "err.log" && !filtered.contains "ignored") "long listing and summary respect -i"
+  check ((← f.ok #["-iRI*.log", "--type=file"]) == "src/both\nsrc/clean\nsrc/new\n")
+    "Git pruning combines with uppercase -I globs"
   let color ← f.ok #["--color=always", "-1"]
   check (color.contains "\x1b[2;90mcache\x1b[0m" && !color.contains "\x1b[2;90msrc") "ignored-name style"
   let noGit ← f.ok #["--no-git", "--color=always", "-1"]
@@ -193,6 +202,25 @@ private def gitIntegration (f : Fixture) : IO Unit := do
   check ((← missingGit.run #["--git"]).code == 1) "explicit Git request reports missing Git"
   let unknown ← missingGit.run #["--no-ignored", "-0"]
   check (unknown.code == 1 && unknown.bytes.isEmpty) "unknown ignore decisions cannot select visible paths"
+
+private def gitPruning (f : Fixture) : IO Unit := do
+  f.shell "git init -q; mkdir -p src/cache other; printf abc > src/code; touch other/clean; git add ."
+  f.shell "git -c user.name=T -c user.email=t@test commit -qm base"
+  f.shell "printf 'cache/\n*.log\n' > .gitignore; printf d >> src/code; printf log > src/build.log"
+  f.shell "printf data > src/cache/file; git -C src/cache init -q"
+  check ((← f.ok #["--changes", "--du", "-L1"]) == "11 B  src\n") "row selection alone keeps the subtree total"
+  for flags in [#["--changes", "-i"], #["--git-ignore", "--changes"], #["--changes", "--no-ignored"]] do
+    check ((← f.ok (flags ++ #["--du", "-L1"])) == "4 B  src\n") "prune before accounting in either flag order"
+    check ((← f.ok (flags.push "-R")) == "src\nsrc/code\n") "skip nested worktrees inside pruned directories"
+  f.shell "mkdir before after; printf generated > before/draft.log; printf edited > after/draft.log"
+  f.shell "printf '!draft.log\n' > after/.gitignore"
+  let rows ← f.json #["--diff", "-i", "--changes", "before", "after"]
+  check (rows.size == 1 && (← string (← named rows "draft.log") "difference") == "added")
+    "diff prunes ignored paths on each side before matching changed entries"
+  f.shell "mkdir cache; touch cache/hidden"
+  let pruned ← f.json #["--diff", "-i", "cache", "after"]
+  check (pruned.size == 1 && (← string (← named pruned "draft.log") "difference") == "added")
+    "a pruned comparison root contributes an empty tree"
 
 private def gitConflicts (f : Fixture) : IO Unit := do
   f.shell "git init -q; git config user.name T; git config user.email t@test; echo base > both; git add both"
@@ -320,6 +348,16 @@ private def terminal (f : Fixture) : IO Unit := do
   let longPipe ← piped.ok #["-l", "src"]
   check (!longPipe.contains '\x1b' && !longPipe.contains "NAME" && !longPipe.contains "📄" && longPipe.endsWith "note\n")
     "piped long listing keeps fixed metadata and one row per entry"
+  f.shell "touch terminal-width-test.txt"
+  let fit := #["-l", "--icons=never", "--date=iso", "--no-summary", "terminal-width-test.txt"]
+  let compact ← f.tty fit 64 monochrome
+  let narrower ← f.tty fit 63 monochrome
+  let nameOnly ← f.tty fit 23 monochrome
+  for (width, output) in [(64, compact), (63, narrower), (23, nameOnly)] do
+    check ((output.splitOn "\n").all (·.length ≤ width) && output.contains "terminal-width-test.txt")
+      s!"long rows fit {width} columns with the full name"
+  check (compact.contains "MODE" && compact.contains "MODIFIED" && !narrower.contains "MODE" &&
+    narrower.contains "MODIFIED") "tighten spacing before dropping metadata"
   f.shell "ln Main.lean other.lean"
   check ((← f.tty #["-l"] 96 monochrome).contains "LINKS") "multiple links reveal the count column"
 
@@ -445,8 +483,8 @@ def main : IO Unit := do
       ("GIT_CONFIG_NOSYSTEM", some "1"), ("GIT_DIR", none), ("GIT_WORK_TREE", none),
       ("GIT_INDEX_FILE", none), ("NO_COLOR", some "1"), ("LS_COLORS", some ""), ("TERM", some "dumb")]
     let suites : List (String × (Fixture → IO Unit)) := [
-      ("listing", listing), ("worktree", gitIntegration), ("conflicts", gitConflicts), ("inventory", fileQueries),
-      ("comparison", comparison), ("pipelines", pipelines), ("preferences", preferences),
+      ("listing", listing), ("worktree", gitIntegration), ("Git pruning", gitPruning), ("conflicts", gitConflicts),
+      ("inventory", fileQueries), ("comparison", comparison), ("pipelines", pipelines), ("preferences", preferences),
       ("terminal", terminal), ("themes", themes), ("directory counts", childCounts), ("permissions", permissionErrors)
     ]
     for (name, test) in suites do
