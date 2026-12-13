@@ -15,9 +15,9 @@ MODE        OWNER      SIZE / ITEMS  MODIFIED          GIT  NAME
 -rw-r--r--  dev:staff          33 B  3m ago            MM   ∀  Main.lean
 -rw-r--r--  dev:staff         2 KiB  2d ago            ·    📘 README.md
 drwxr-xr-x  dev:staff        1 item  1h ago            !!   📁 build
--rw-r--r--  dev:staff         3 KiB  4m ago            ??   🎨 diagram.svg
--rw-r--r--  dev:staff          13 B  2026-11-24 12:58  ·    📦 lakefile.toml
+-rw-r--r--  dev:staff          13 B  2026-11-24 12:58  ·    📋 lakefile.toml
 lrwxrwxrwx  dev:staff           9 B  5d ago            ·    ↛  latest → build/old [broken]
+-rw-r--r--  dev:staff         3 KiB  4m ago            ??   📦 release.zip
 drwxr-xr-x  dev:staff        1 item  2h ago            ~1   📁 src
 
 4 files · 2 directories · 1 link · 5 KiB in files

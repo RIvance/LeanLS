@@ -301,13 +301,14 @@ private def pipelines (f : Fixture) : IO Unit := do
 
 private def terminal (f : Fixture) : IO Unit := do
   f.shell "mkdir src; touch src/.hidden src/note Main.lean README.md lakefile.toml cover.PNG archive.tar.gz 寬.md"
-  f.shell "touch odd run"
+  f.shell "touch odd run bundle.ZIP"
   f.shell "chmod +x run; ln -s nowhere broken; touch -t 200001020304 README.md"
   f.shell "dd if=/dev/zero of=large.dat bs=1024 count=1 seek=2047 2>/dev/null"
   let monochrome := #[("NO_COLOR", some "1")]
   let grid ← f.tty #[] 96 monochrome
-  for (glyph, name) in [("📁", "src"), ("∀", "Main.lean"), ("📘", "README.md"), ("📦", "lakefile.toml"),
-      ("🎨", "cover.PNG"), ("🗜", "archive.tar.gz"), ("▶", "run"), ("↛", "broken"), ("📄", "odd")] do
+  for (glyph, name) in [("📁", "src"), ("∀", "Main.lean"), ("📘", "README.md"), ("📋", "lakefile.toml"),
+      ("🎨", "cover.PNG"), ("📦", "archive.tar.gz"), ("📦", "bundle.ZIP"), ("▶", "run"), ("↛", "broken"),
+      ("📄", "odd")] do
     check (grid.contains (glyph ++ " " ++ name) || grid.contains (glyph ++ "  " ++ name)) s!"grid icon for {name}"
   check (!grid.contains '\x1b' && grid.contains "1 directory" && grid.contains "1 link") "monochrome overview"
   let cLocale ← f.tty #[] 96 (monochrome.push ("LC_ALL", some "C"))
@@ -317,7 +318,7 @@ private def terminal (f : Fixture) : IO Unit := do
     check (styled.contains ("\x1b[" ++ code ++ "m")) s!"terminal style {code}"
   let detail ← f.tty #["-l"] 96 monochrome
   for label in ["MODE", "OWNER", "SIZE / ITEMS", "MODIFIED", "NAME", "2 items", "2 MiB", "2000-01-02 03:04",
-      "→ nowhere [broken]"] do
+      "→ nowhere [broken]", "📦 bundle.ZIP", "📋 lakefile.toml"] do
     check (detail.contains label) s!"default long listing includes {label}"
   check (!detail.contains "LINKS" && !detail.contains "GIT" && !detail.contains '\x1b') "contextual long columns"
   let recent := (detail.splitOn "\n").find? (·.contains "Main.lean")

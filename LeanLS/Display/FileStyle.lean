@@ -32,7 +32,7 @@ private def fileRoles : List FileRole := [
   { style := ⟨"📕", "", .ink .red⟩, extensions := ["pdf", "epub"] },
   { style := ⟨"🔒", "", .ink .amber⟩, names := ["package-lock.json", "pnpm-lock.yaml", "bun.lockb"],
     extensions := ["lock"] },
-  { style := ⟨"📦", "󰏗", .bold .violet⟩, names := [
+  { style := ⟨"📋", "󰏗", .bold .violet⟩, names := [
       "cargo.toml", "package.json", "pyproject.toml", "go.mod", "go.sum", "gemfile", "composer.json",
       "lakefile.lean", "lakefile.toml", "lake-manifest.json"
     ] },
@@ -63,7 +63,7 @@ private def fileRoles : List FileRole := [
     ] },
   { style := ⟨"🎵", "", .ink .teal⟩, extensions := ["mp3", "ogg", "wav", "m4a", "flac", "aac", "opus", "aiff"] },
   { style := ⟨"🎬", "", .ink .violet⟩, extensions := ["mp4", "mkv", "mov", "webm", "avi", "m4v", "mpeg"] },
-  { style := ⟨"🗜", "", .bold .red⟩, extensions := [
+  { style := ⟨"📦", "", .bold .red⟩, extensions := [
       "zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "lz4", "jar", "deb", "rpm", "dmg"
     ] },
   { style := ⟨"Aa", "", .ink .pink⟩, extensions := ["ttf", "otf", "woff", "woff2"] },
